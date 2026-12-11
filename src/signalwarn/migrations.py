@@ -386,6 +386,15 @@ PENDING: list[tuple[str, str]] = [
            AND last_verified_at IS NULL;
         """,
     ),
+    (
+        "2026-12-10 — Recall / investigation dates on clusters",
+        """
+        ALTER TABLE clusters
+          ADD COLUMN IF NOT EXISTS recall_first_date DATE,
+          ADD COLUMN IF NOT EXISTS investigation_opened_date DATE,
+          ADD COLUMN IF NOT EXISTS investigation_closed_date DATE;
+        """,
+    ),
 ]
 
 

@@ -164,6 +164,7 @@ def apply_recall_flags(
 
     `all_makes=True` matches every cluster in the table, not only the Phase 1
     tracked list (used by the flat-file refresh, which covers all makes).
+    Also back-fills `recall_first_date` with the earliest recall date seen.
     """
     return _apply_flag(
         recalls_path,
@@ -172,6 +173,8 @@ def apply_recall_flags(
         is_open=lambda _r: True,  # all recalls count
         all_makes=all_makes,
         recalculate=recalculate,
+        date_attr="report_date",
+        date_column="recall_first_date",
     )
 
 
@@ -186,7 +189,8 @@ def apply_investigation_flags(
 
     `clear_closed=True` also sets the flag back to FALSE on clusters that no
     open investigation matches any more (the probe closed). Off by default
-    because it lowers those clusters' scores.
+    because it lowers those clusters' scores. Clusters under an open probe also
+    get `investigation_opened_date` (the earliest ODATE seen).
     """
     from signalwarn.flatfile import is_investigation_open
 
@@ -198,10 +202,13 @@ def apply_investigation_flags(
         all_makes=all_makes,
         recalculate=recalculate,
         clear_stale=clear_closed,
+        date_attr="open_date",
+        date_column="investigation_opened_date",
     )
 
 
 _FLAG_COLUMNS = frozenset({"recall_issued", "nhtsa_investigation_open"})
+_DATE_COLUMNS = frozenset({"recall_first_date", "investigation_opened_date"})
 
 
 def _apply_flag(
@@ -213,8 +220,13 @@ def _apply_flag(
     all_makes: bool = False,
     recalculate: bool = True,
     clear_stale: bool = False,
+    date_attr: str | None = None,
+    date_column: str | None = None,
 ) -> int:
     """Generic flag applier for recalls + investigations.
+
+    `date_attr` / `date_column` (optional) keep the earliest record date seen on
+    the cluster (LEAST/COALESCE, so re-imports keep it).
 
     With `all_makes`, the (make, model, component) keys that exist in the
     clusters table are loaded first so only records that can match anything
@@ -222,6 +234,8 @@ def _apply_flag(
     """
     if column not in _FLAG_COLUMNS:  # column is interpolated into SQL
         raise ValueError(f"unknown flag column {column!r}")
+    if date_column is not None and date_column not in _DATE_COLUMNS:
+        raise ValueError(f"unknown date column {date_column!r}")
     tracked = None if all_makes else _tracked_makes_and_models()
     updated_clusters: set[int] = set()
     flagged_now: set[int] = set()
@@ -237,18 +251,26 @@ def _apply_flag(
             if tracked is not None and record.make not in tracked:
                 continue
             component = normalize_component(record.component_raw)
+            record_date = getattr(record, date_attr, None) if date_attr else None
+            date_select = date_set = date_changed = ""
+            date_params: tuple = ()
+            if date_column and record_date is not None:
+                date_select = f", LEAST(COALESCE({date_column}, %s), %s) AS new_date"
+                date_set = f", {date_column} = m.new_date"
+                date_changed = f" OR c.{date_column} IS DISTINCT FROM m.new_date"
+                date_params = (record_date, record_date)
             for model in record.models:
                 if tracked is not None and not _is_tracked(tracked, record.make, model):
                     continue
                 if known_keys is not None and (record.make, model, component) not in known_keys:
                     continue
                 # Match per-year, all-year (NULL), AND multi-year aggregate clusters
-                # for this make/model/component. Only rows not already flagged
-                # are written, so `changed` is exactly what needs rescoring.
+                # for this make/model/component. Rows are written when the flag
+                # flips or the earliest date moves; only a flip needs rescoring.
                 cur.execute(
                     f"""
                     WITH m AS (
-                      SELECT id, {column} AS was
+                      SELECT id, {column} AS was{date_select}
                         FROM clusters
                        WHERE make = %s
                          AND model = %s
@@ -260,14 +282,20 @@ def _apply_flag(
                          )
                     ), u AS (
                       UPDATE clusters c
-                         SET {column} = TRUE, updated_at = NOW()
+                         SET {column} = TRUE{date_set}, updated_at = NOW()
                         FROM m
-                       WHERE c.id = m.id AND NOT COALESCE(m.was, FALSE)
-                      RETURNING c.id
+                       WHERE c.id = m.id AND (NOT COALESCE(m.was, FALSE){date_changed})
                     )
-                    SELECT m.id, (m.id IN (SELECT id FROM u)) AS changed FROM m
+                    SELECT m.id, NOT COALESCE(m.was, FALSE) AS changed FROM m
                     """,
-                    (record.make, model, component, record.model_year, record.model_year),
+                    (
+                        *date_params,
+                        record.make,
+                        model,
+                        component,
+                        record.model_year,
+                        record.model_year,
+                    ),
                 )
                 for r in cur.fetchall():
                     flagged_now.add(r["id"])
