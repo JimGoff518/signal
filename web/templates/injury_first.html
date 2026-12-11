@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="flex items-end justify-between mb-5 flex-wrap gap-3">
+  <div>
+    <h1 class="font-display text-2xl md:text-3xl font-semibold tracking-tight">Injury first</h1>
+    <p class="text-sm text-zinc-500 mt-1">Clusters ranked by harm, not by class-action score: 10 per death complaint, 3 per injury complaint, plus 1 each for crash and fire. Ties go to open NHTSA probes. Read-only; it does not change any score.</p>
+  </div>
+</div>
+
+<form method="get" action="/injury-first" class="card p-3 md:p-4 mb-4 flex items-end gap-3 flex-wrap" role="search" aria-label="Injury first filters">
+  <div>
+    <label for="if-view" class="field-label">View</label>
+    <select id="if-view" name="view" class="field">
+      <option value="rollup" {% if view == 'rollup' %}selected{% endif %}>All model years rolled up</option>
+      <option value="per-year" {% if view == 'per-year' %}selected{% endif %}>Per model year</option>
+    </select>
+  </div>
+  <div>
+    <label for="if-make" class="field-label">Make</label>
+    <input id="if-make" type="text" name="make" value="{{ make }}" placeholder="FORD" class="field" autocomplete="off" />
+  </div>
+  <label class="flex items-center gap-2 text-sm text-zinc-300 pb-2">
+    <input type="checkbox" name="probe" value="true" {% if probe %}checked{% endif %}> Open NHTSA probe only
+  </label>
+  <button type="submit" class="btn-primary">Apply</button>
+  <a href="/injury-first" class="btn-ghost">Reset</a>
+</form>
+
+<div class="text-xs text-zinc-500 mb-3" role="status" aria-live="polite">
+  <span class="num text-zinc-300 font-medium">{{ "{:,}".format(total) }}</span> cluster{{ '' if total == 1 else 's' }}
+</div>
+
+<div class="card overflow-x-auto">
+  <table class="w-full text-sm">
+    <thead class="text-xs text-zinc-500 text-left">
+      <tr>
+        <th class="p-3">#</th><th class="p-3">Vehicle</th><th class="p-3">Component</th>
+        <th class="p-3 num">Harm</th><th class="p-3 num">Deaths</th><th class="p-3 num">Injuries</th>
+        <th class="p-3 num">Crash</th><th class="p-3 num">Fire</th><th class="p-3 num">Complaints</th>
+        <th class="p-3">Flags</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for c in rows %}
+      <tr class="border-t border-zinc-800">
+        <td class="p-3 num text-zinc-500">{{ ((page - 1) * page_size) + loop.index }}</td>
+        <td class="p-3"><a href="/cluster/{{ c.id }}" class="hover:text-white">{{ c.year_label }} {{ c.make|title }} {{ c.model|title }}</a></td>
+        <td class="p-3 text-zinc-400">{{ c.component }}</td>
+        <td class="p-3 num font-semibold">{{ c.harm }}</td>
+        <td class="p-3 num {% if c.death_count %}text-rose-400 font-semibold{% endif %}">{{ c.death_count }}</td>
+        <td class="p-3 num">{{ c.injury_count }}</td>
+        <td class="p-3 num">{{ c.crash_count }}</td>
+        <td class="p-3 num">{{ c.fire_count }}</td>
+        <td class="p-3 num">{{ "{:,}".format(c.complaint_count) }}</td>
+        <td class="p-3 space-x-1">
+          {% if c.nhtsa_investigation_open %}<span class="pill text-orange-300 ring-orange-500/30">probe</span>{% endif %}
+          {% if c.recall_issued %}<span class="pill text-amber-300 ring-amber-500/30">recall</span>{% endif %}
+          {% if c.class_action_filed %}<span class="pill text-rose-300 ring-rose-500/30">class action filed</span>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10" class="p-12 text-center text-zinc-500">No clusters match.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if last_page > 1 %}
+<nav class="mt-4 flex justify-between items-center text-sm" aria-label="Pagination">
+  {% set qs = '&view=' ~ view ~ ('&make=' ~ (make|urlencode) if make else '') ~ ('&probe=true' if probe else '') %}
+  {% if page > 1 %}<a href="?page={{ page - 1 }}{{ qs }}" class="text-zinc-400 hover:text-zinc-100">← Previous</a>{% else %}<span class="text-zinc-600">← Previous</span>{% endif %}
+  <span class="text-zinc-500 num">Page {{ page }} of {{ last_page }}</span>
+  {% if page < last_page %}<a href="?page={{ page + 1 }}{{ qs }}" class="text-zinc-400 hover:text-zinc-100">Next →</a>{% else %}<span class="text-zinc-600">Next →</span>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

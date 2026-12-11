@@ -13,6 +13,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from signalwarn.courtlistener import (
+    CourtListenerAuthError,
     CourtListenerClient,
     build_query,
     find_class_action,
@@ -70,7 +71,7 @@ def run_check_filings(
         clusters = list(cur.fetchall())
 
     summary = {"checked": 0, "matched": 0, "skipped": 0, "errors": 0,
-               "elapsed_seconds": 0.0}
+               "elapsed_seconds": 0.0, "aborted": None}
 
     if not clusters:
         log.info("Nothing to check — all clusters meeting the criteria are up to date.")
@@ -82,6 +83,7 @@ def run_check_filings(
     matched = 0
     skipped = 0
     errors = 0
+    aborted: str | None = None
     start = time.time()
     start_ts = datetime.now(UTC)
 
@@ -107,6 +109,14 @@ def run_check_filings(
                 filing = find_class_action(
                     client, c["make"], c["model"], c["component"], model_year=year
                 )
+            except CourtListenerAuthError as e:
+                # Every remaining call would fail the same way. Stop now, leave
+                # this and all later clusters unchecked (never "no suit found").
+                log.error("STOPPING filings check after %s of %s clusters: %s",
+                          i - 1, len(clusters), e)
+                errors += 1
+                aborted = str(e)
+                break
             except Exception as e:
                 log.warning("error on cluster %s (%s %s %s): %s",
                             c["id"], c["make"], c["model"], c["component"], e)
@@ -142,8 +152,11 @@ def run_check_filings(
     elapsed = time.time() - start
     summary.update(
         checked=len(clusters), matched=matched, skipped=skipped, errors=errors,
-        elapsed_seconds=elapsed,
+        elapsed_seconds=elapsed, aborted=aborted,
     )
+    if aborted:
+        # No rescore: nothing was newly checked past the clusters already marked.
+        return summary
 
     if clusters and not dry_run:
         # Re-score every cluster this run touched so the -30 penalty lands

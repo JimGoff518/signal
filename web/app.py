@@ -500,6 +500,46 @@ def memos_page(
     )
 
 
+# ─── Injury first (read-only second ranking) ───────────────────────────
+
+INJURY_PAGE_SIZE = 50
+
+
+@app.get("/injury-first", response_class=HTMLResponse)
+def injury_first_page(
+    request: Request,
+    user: str = Depends(require_auth),
+    view: str = Query("rollup", pattern="^(rollup|per-year)$"),
+    make: str | None = Query(None, max_length=40),
+    probe: bool = Query(False),
+    page: int = Query(1, ge=1),
+) -> Response:
+    """Clusters ranked by harm, not by class-action score. Writes nothing."""
+    rows, total = queries.list_injury_first(
+        view=view, make=make or None, probe_only=probe,
+        limit=INJURY_PAGE_SIZE, offset=(page - 1) * INJURY_PAGE_SIZE,
+    )
+    last_page = max(1, (total + INJURY_PAGE_SIZE - 1) // INJURY_PAGE_SIZE)
+    return templates.TemplateResponse(
+        request,
+        "injury_first.html",
+        {
+            "title": "SIGNAL — Injury first",
+            "user": user,
+            "active_nav": "injury",
+            "rows": rows,
+            "total": total,
+            "view": view,
+            "make": make or "",
+            "probe": probe,
+            "page": page,
+            "last_page": last_page,
+            "page_size": INJURY_PAGE_SIZE,
+            **_ticker_ctx(),
+        },
+    )
+
+
 # ─── Mass tort (Lane B, internal) ───────────────────────────────────────
 # List + slide-in drawer. Uses mass_tort_queries only — no NHTSA charts,
 # no Filevine, no Jev. Alerts are a later PR; Searcher harvest write is PUT /api/mass-tort/matters/{slug}/harvest.

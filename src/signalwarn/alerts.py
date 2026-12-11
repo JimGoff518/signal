@@ -123,7 +123,7 @@ def send_death_alerts() -> None:
         )
         new_deaths = list(cur.fetchall())
 
-        cap = settings.death_alert_max_per_run
+        cap = settings.death_alert_max_per_run if settings.death_alert_cap_enabled else None
         singles = new_deaths if cap is None else new_deaths[:cap]
         rolled_up = [] if cap is None else new_deaths[cap:]
 
@@ -147,6 +147,10 @@ def send_death_alerts() -> None:
             )
 
         if rolled_up:
+            log.warning(
+                "DEATH-ALERT CAP active: %s single alerts sent, %s clusters rolled into one "
+                "email. Disable with DEATH_ALERT_CAP_ENABLED=false.", len(singles), len(rolled_up),
+            )
             items = "".join(
                 f"<li>{_death_label(c)} | {c['component']} | "
                 f"{c['death_count']} death complaint(s) | {c['complaint_count']} complaints</li>"
@@ -155,8 +159,10 @@ def send_death_alerts() -> None:
             _send(
                 f"⚠️ SIGNAL DEATH ALERTS — {len(rolled_up)} more cluster(s)",
                 f"<h2>⚠️ {len(rolled_up)} more clusters with a first reported death</h2>"
-                f"<p>Over the per-run limit of {cap} single alerts. See the Injury "
-                f"first tab for the full ranked list.</p><ul>{items}</ul>",
+                f"<p><b>Death-alert cap is ON</b>: limit of {cap} single alerts per run, so "
+                f"these were bundled. To get one email per cluster, set "
+                f"DEATH_ALERT_CAP_ENABLED=false on Railway. See the Injury first tab for "
+                f"the full ranked list.</p><ul>{items}</ul>",
             )
             for c in rolled_up:
                 cur.execute(

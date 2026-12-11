@@ -122,8 +122,8 @@ An automated, algorithmic NHTSA + CPSC complaint scanner built specifically for 
 - **Categories:** Electronics, appliances, furniture, children's products, tools
 
 ### Phase 3 — Community Corroboration
-- **Reddit:** Free API — target r/MechanicAdvice, r/cars, brand-specific subs
-- **CarComplaints.com:** Aggregated owner complaints — scrape as proxy for forums
+- **Reddit:** DROPPED 2026-12-11. API access is closing and the Dec 2 Reddit v. SerpApi ruling adds legal risk. See docs/DATA_SOURCES_2026-12-11.md.
+- **CarComplaints.com:** Aggregated owner complaints — check by hand to corroborate a cluster; no crawler (terms claim copyright, data mostly mirrors NHTSA)
 - **Twitter/X:** $100+/month API — deprioritize for now
 - **Facebook:** Not viable — no public post search API
 
@@ -134,8 +134,7 @@ An automated, algorithmic NHTSA + CPSC complaint scanner built specifically for 
 ### Step 1 — Data Ingestion (Runs Daily)
 ```
 Pull all new NHTSA complaints from last 7 days
-Pull Reddit posts matching tracked vehicles
-Pull CarComplaints.com new entries
+Pull NHTSA flat-file complaints (all makes) and refresh recall/investigation flags
 → Store in database tagged by:
    make, model, year, component, date, injuries, deaths, crash Y/N
 ```
@@ -149,7 +148,7 @@ Group complaints by:
 
 → Output: Named Complaint Clusters
    Example: "2022 Ford F-150 / Transmission / Shudder at highway speed"
-   → 47 complaints across NHTSA + Reddit + CarComplaints
+   → 47 complaints across NHTSA
 ```
 
 ### Step 3 — Scoring (0–100, class-action-lens primary)
@@ -182,7 +181,6 @@ Group complaints by:
 These remain in scope but at reduced weight — severe individual injury pushes a case toward mass-tort classification (MDL), not class certification.
 
 **LEGAL VIABILITY SIGNALS** *(Phase 2 — community corroboration not yet implemented)*
-- +15 points if same issue appears on Reddit
 - +15 points if same issue appears on CarComplaints.com
 
 **PENALTY**
@@ -212,7 +210,6 @@ Output: Mini legal memo per cluster before attorney spends any time on it.
 Ranked table of clusters by score
 → Click any cluster to see:
    - All raw complaints
-   - Reddit threads
    - CarComplaints entries
    - AI viability memo
    - Timeline chart of complaint volume over time
@@ -316,7 +313,6 @@ cluster on NHTSA           on Facebook/Google         firms even know
 - First live complaint cluster identified and scored
 
 ### Phase 2 — Expand Sources (Month 3 → Month 6)
-- Add Reddit monitoring
 - Add CarComplaints.com
 - Add AI viability memo generation (Claude)
 - First targeted ad campaign to affected vehicle owners in Texas
@@ -338,8 +334,7 @@ cluster on NHTSA           on Facebook/Google         firms even know
 **Data Layer:**
 - NHTSA API (free, public)
 - CPSC SaferProducts.gov API (free, public)
-- Reddit API (free tier)
-- CarComplaints.com (scrape)
+- CarComplaints.com (manual lookup only, no scraping)
 
 **AI Layer:**
 - Claude API — complaint clustering, semantic similarity, viability memos

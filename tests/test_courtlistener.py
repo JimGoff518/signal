@@ -376,3 +376,74 @@ def test_parse_result_handles_malformed_termination_date():
     })
     assert f.date_terminated is None
     assert f.status == "pending"
+
+
+# ─── 401 handling and the token-free RSS lookup (2026-12-11) ────────────
+
+def test_401_raises_clear_auth_error_naming_the_missing_token(monkeypatch, caplog):
+    from signalwarn.courtlistener import CourtListenerAuthError
+    c = _client([_Resp(401)], monkeypatch)
+    with caplog.at_level("ERROR"), pytest.raises(CourtListenerAuthError, match="COURTLISTENER_API_TOKEN is not set"):
+        c.search("q")
+    assert "HTTP 401" in caplog.text
+
+
+def test_403_with_token_says_token_rejected(monkeypatch):
+    from signalwarn.courtlistener import CourtListenerAuthError
+    c = _client([_Resp(403)], monkeypatch)
+    c.api_token = "secret"
+    with pytest.raises(CourtListenerAuthError, match="rejected") as ei:
+        c.search("q")
+    assert "secret" not in str(ei.value)
+
+
+def test_filings_check_stops_on_first_401_and_marks_nothing(monkeypatch):
+    from signalwarn import filings_check as fc
+    from signalwarn.courtlistener import CourtListenerAuthError
+    from tests._fakes import FakeConn, fake_connection
+    clusters = [{"id": i, "make": "FORD", "model": "EXPLORER", "model_year": 2024,
+                 "is_multi_year": False, "component": "AIR BAGS", "classification": "HOT",
+                 "score": 80} for i in range(5)]
+    monkeypatch.setattr(fc, "connection", fake_connection(FakeConn([clusters])))
+    calls, marked = [], []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise CourtListenerAuthError("HTTP 401 token missing")
+    monkeypatch.setattr(fc, "find_class_action", boom)
+    monkeypatch.setattr(fc, "_mark_checked", lambda *a, **k: marked.append(a))
+    out = fc.run_check_filings()
+    assert len(calls) == 1 and marked == []
+    assert out["aborted"] and "401" in out["aborted"] and out["errors"] == 1
+
+
+_ATOM = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+<entry><title>MARIN v. FORD MOTOR COMPANY</title><link href="https://www.courtlistener.com/docket/1/x/"/>
+<published>2026-12-07T00:00:00-05:00</published><author><name>District Court, E.D. Michigan</name></author></entry>
+</feed>"""
+
+
+def test_parse_rss_feed():
+    from signalwarn.courtlistener import parse_rss_feed
+    f = parse_rss_feed(_ATOM)[0]
+    assert f.case_name == "MARIN v. FORD MOTOR COMPANY" and f.court.startswith("District Court")
+    assert f.date_filed == date(2026, 12, 7) and f.url.endswith("/docket/1/x/")
+
+
+def test_rss_search_needs_no_token_and_bad_xml_is_an_error(monkeypatch):
+    from signalwarn.courtlistener import CourtListenerError
+    r = _Resp(200); r.text = _ATOM
+    c = _client([r], monkeypatch)
+    assert len(c.rss_search("ford")) == 1
+    bad = _Resp(200); bad.text = "<html>"
+    with pytest.raises(CourtListenerError):
+        _client([bad], monkeypatch).rss_search("ford")
+
+
+def test_rss_module_never_touches_the_database_or_flags():
+    import inspect
+    from signalwarn import courtlistener
+    src = inspect.getsource(courtlistener.CourtListenerClient.rss_search) + inspect.getsource(courtlistener.parse_rss_feed)
+    assert "class_action_filed =" not in src and "connection(" not in src and "UPDATE" not in src
+    script = (__import__("pathlib").Path(__file__).parent.parent / "scripts/courtlistener_rss_lookup.py").read_text()
+    assert "class_action_filed =" not in script and "signalwarn.db" not in script

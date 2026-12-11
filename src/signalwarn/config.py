@@ -128,9 +128,13 @@ class Settings(BaseSettings):
     digest_max_items: int | None = Field(
         10, ge=1, description="Max clusters listed in one daily digest; empty = unlimited"
     )
+    # DEATH-ALERT CAP (new 2026-12-11, easy to turn off).
     # Wider NHTSA coverage means many first-time death clusters on the first
-    # run. Send at most this many single death alerts per run; the rest go in
-    # one roll-up email. Empty = unlimited (old behaviour).
+    # run. With the cap ON, at most `death_alert_max_per_run` single death
+    # emails go out per run; the rest go in ONE clearly labelled roll-up email.
+    # Turn it off with DEATH_ALERT_CAP_ENABLED=false (or an empty
+    # DEATH_ALERT_MAX_PER_RUN) to get one email per cluster, as before.
+    death_alert_cap_enabled: bool = Field(True)
     death_alert_max_per_run: int | None = Field(
         5, ge=1, description="Max individual death-alert emails per run; empty = unlimited"
     )
