@@ -5,6 +5,7 @@ Loaded once at import time. All other modules read from `settings`.
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -35,6 +36,34 @@ class Settings(BaseSettings):
     # are impossible (ON CONFLICT on odi_number), so wide is safe.
     nhtsa_lookback_days: int = Field(180, ge=1, le=365)
 
+    # Where the recurring refresh gets complaints (2026-12-11 upgrade).
+    #   "flatfile" (default): download NHTSA's daily-rebuilt complaints flat
+    #     file once and filter locally. One request instead of ~500 API calls,
+    #     and it has model-year 2026 rows the API was returning HTTP 400 for.
+    #   "api": the old per-vehicle complaintsByVehicle loop. Also used
+    #     automatically if the flat-file download fails.
+    nhtsa_source: Literal["flatfile", "api"] = Field("flatfile")
+    # "all" = every vehicle make/model in the flat file (vehicles only, no
+    # tires/equipment/child seats). "tracked" = the old TRACKED_VEHICLES list.
+    # The API source always uses the tracked list (it needs make/model/year).
+    nhtsa_coverage: Literal["all", "tracked"] = Field("all")
+    # Comma-separated complaint flat-file zips. NHTSA names them by year range
+    # and may add a new one at the 2027 rollover; add it here without a deploy.
+    nhtsa_complaints_flatfile_urls: str = Field(
+        "https://static.nhtsa.gov/odi/ffdd/cmpl/COMPLAINTS_RECEIVED_2025-2026.zip"
+    )
+    # Refresh recall_issued / nhtsa_investigation_open from FLAT_RCL_POST_2010
+    # and FLAT_INV on every flat-file run (before this they only changed on a
+    # manual historical import).
+    nhtsa_refresh_flags: bool = Field(True)
+    # Also clear nhtsa_investigation_open on clusters whose only matching
+    # investigations have closed. Off by default: it lowers scores (-25), so
+    # turn it on deliberately.
+    nhtsa_clear_closed_investigations: bool = Field(False)
+
+    def complaints_flatfile_urls(self) -> list[str]:
+        return [u.strip() for u in self.nhtsa_complaints_flatfile_urls.split(",") if u.strip()]
+
     # Statute of limitations window, in years. A complaint whose incident date
     # (falling back to the NHTSA filing date) is older than this no longer
     # counts toward any cluster aggregate. Default 4 = UCC 2-725 warranty
@@ -43,10 +72,14 @@ class Settings(BaseSettings):
     sol_years: int = Field(4, ge=1, le=15)
 
     # CourtListener / Free Law Project — Phase 3a class action filing detection.
-    # Token is optional; the public API works unauthenticated but is rate-limited
-    # (~5K req/day). Authenticated users get a much higher ceiling.
-    # Get one free at https://www.courtlistener.com/help/api/rest/#authentication
-    courtlistener_api_token: str = Field("", description="CourtListener API token (optional)")
+    # REQUIRED for the filings check as of late Oct 2026: anonymous v4 search
+    # now answers 401 "Authentication credentials were not provided."
+    # Free accounts get 5 req/min, 50/hour, 125/day (since 2026-05-07); paid
+    # tiers raise that. Get a token at
+    # https://www.courtlistener.com/help/api/rest/#authentication
+    # Without one, only the read-only RSS lookup (scripts/courtlistener_rss_lookup.py)
+    # works; it never writes class_action_filed.
+    courtlistener_api_token: str = Field("", description="CourtListener API token")
 
     # TypeSafe Jev — shadow judgments on each new viability memo, logged only
     # (no DB writes yet). Off by default; see signalwarn/jev_shadow.py.
@@ -95,8 +128,15 @@ class Settings(BaseSettings):
     digest_max_items: int | None = Field(
         10, ge=1, description="Max clusters listed in one daily digest; empty = unlimited"
     )
+    # Wider NHTSA coverage means many first-time death clusters on the first
+    # run. Send at most this many single death alerts per run; the rest go in
+    # one roll-up email. Empty = unlimited (old behaviour).
+    death_alert_max_per_run: int | None = Field(
+        5, ge=1, description="Max individual death-alert emails per run; empty = unlimited"
+    )
 
-    @field_validator("memo_max_per_run", "digest_max_items", mode="before")
+    @field_validator("memo_max_per_run", "digest_max_items", "death_alert_max_per_run",
+                     mode="before")
     @classmethod
     def _empty_cap_is_unlimited(cls, v):
         if v is None or (isinstance(v, str) and v.strip() == ""):

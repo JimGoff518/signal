@@ -60,6 +60,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 @click.option("--skip-complaints", is_flag=True, help="Don't reload complaints.")
 @click.option("--skip-recalls", is_flag=True, help="Don't apply recall flags.")
 @click.option("--skip-investigations", is_flag=True, help="Don't apply investigation flags.")
+@click.option(
+    "--fresh", is_flag=True,
+    help="Re-download every flat file even if a copy is already on disk "
+         "(otherwise a stale local file is reused).",
+)
 def main(
     complaints: Path,
     recalls: Path,
@@ -67,6 +72,7 @@ def main(
     skip_complaints: bool,
     skip_recalls: bool,
     skip_investigations: bool,
+    fresh: bool,
 ) -> None:
     # Force line-buffered stdout so progress lines flush immediately when
     # output is redirected to a file (e.g. `nohup ... > /tmp/log` inside a
@@ -80,19 +86,19 @@ def main(
     log = logging.getLogger("signal.historical")
 
     if not skip_complaints:
-        complaints_path = download_complaints_flat_file(complaints)
+        complaints_path = download_complaints_flat_file(complaints, force=fresh)
         ins, skipped = import_complaints(complaints_path)
         log.info("Complaints loaded: %s inserted, %s skipped", ins, skipped)
     else:
         log.info("Skipping complaints (per --skip-complaints)")
 
     if not skip_recalls:
-        recalls_path = download_recalls_flat_file(recalls)
+        recalls_path = download_recalls_flat_file(recalls, force=fresh)
         n = apply_recall_flags(recalls_path)
         log.info("Recall flags set on %s clusters", n)
 
     if not skip_investigations:
-        inv_path = download_investigations_flat_file(investigations)
+        inv_path = download_investigations_flat_file(investigations, force=fresh)
         n = apply_investigation_flags(inv_path)
         log.info("Investigation flags set on %s clusters", n)
 
