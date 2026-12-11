@@ -48,10 +48,10 @@ def _is_tracked(tracked: dict[str, set[str]], make: str, model: str) -> bool:
     return any(m_upper == m or m_upper.startswith(m + " ") for m in models)
 
 
-def _download_if_missing(url: str, dest: Path, label: str) -> Path:
-    """Fetch `url` to `dest` unless `dest` already exists. Idempotent."""
+def _download_if_missing(url: str, dest: Path, label: str, *, force: bool = False) -> Path:
+    """Fetch `url` to `dest` unless `dest` already exists (or `force`)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
+    if dest.exists() and not force:
         log.info("%s already present at %s — skipping download", dest.name, dest)
         return dest
     log.info("Downloading %s → %s (%s)…", url, dest, label)
@@ -60,19 +60,19 @@ def _download_if_missing(url: str, dest: Path, label: str) -> Path:
     return dest
 
 
-def download_complaints_flat_file(dest: Path) -> Path:
-    """Download FLAT_CMPL.zip from NHTSA if it's not already present."""
-    return _download_if_missing(CMPL_URL, dest, "a few hundred MB")
+def download_complaints_flat_file(dest: Path, *, force: bool = False) -> Path:
+    """Download FLAT_CMPL.zip from NHTSA if it's not already present (or `force`)."""
+    return _download_if_missing(CMPL_URL, dest, "a few hundred MB", force=force)
 
 
-def download_recalls_flat_file(dest: Path) -> Path:
-    """Download FLAT_RCL_POST_2010.zip from NHTSA if it's not already present."""
-    return _download_if_missing(RCL_URL, dest, "~14 MB")
+def download_recalls_flat_file(dest: Path, *, force: bool = False) -> Path:
+    """Download FLAT_RCL_POST_2010.zip from NHTSA if it's not already present (or `force`)."""
+    return _download_if_missing(RCL_URL, dest, "~15 MB", force=force)
 
 
-def download_investigations_flat_file(dest: Path) -> Path:
-    """Download FLAT_INV.zip from NHTSA if it's not already present."""
-    return _download_if_missing(INV_URL, dest, "~4 MB")
+def download_investigations_flat_file(dest: Path, *, force: bool = False) -> Path:
+    """Download FLAT_INV.zip from NHTSA if it's not already present (or `force`)."""
+    return _download_if_missing(INV_URL, dest, "~4 MB", force=force)
 
 
 # ─── Complaints ─────────────────────────────────────────────────────────
@@ -157,18 +157,37 @@ def _flush_complaint_batch(
 
 # ─── Recall / investigation flag matching ───────────────────────────────
 
-def apply_recall_flags(recalls_path: Path) -> int:
-    """Mark cluster.recall_issued = TRUE for every cluster matching a recall."""
+def apply_recall_flags(
+    recalls_path: Path, *, all_makes: bool = False, recalculate: bool = True
+) -> int:
+    """Mark cluster.recall_issued = TRUE for every cluster matching a recall.
+
+    `all_makes=True` matches every cluster in the table, not only the Phase 1
+    tracked list (used by the flat-file refresh, which covers all makes).
+    """
     return _apply_flag(
         recalls_path,
         iter_recalls,
         column="recall_issued",
         is_open=lambda _r: True,  # all recalls count
+        all_makes=all_makes,
+        recalculate=recalculate,
     )
 
 
-def apply_investigation_flags(inv_path: Path) -> int:
-    """Mark cluster.nhtsa_investigation_open = TRUE for clusters under open NHTSA probe."""
+def apply_investigation_flags(
+    inv_path: Path,
+    *,
+    all_makes: bool = False,
+    recalculate: bool = True,
+    clear_closed: bool = False,
+) -> int:
+    """Mark cluster.nhtsa_investigation_open = TRUE for clusters under open NHTSA probe.
+
+    `clear_closed=True` also sets the flag back to FALSE on clusters that no
+    open investigation matches any more (the probe closed). Off by default
+    because it lowers those clusters' scores.
+    """
     from signalwarn.flatfile import is_investigation_open
 
     return _apply_flag(
@@ -176,50 +195,107 @@ def apply_investigation_flags(inv_path: Path) -> int:
         iter_investigations,
         column="nhtsa_investigation_open",
         is_open=is_investigation_open,
+        all_makes=all_makes,
+        recalculate=recalculate,
+        clear_stale=clear_closed,
     )
 
 
-def _apply_flag(path: Path, iterator, column: str, is_open) -> int:
-    """Generic flag applier for recalls + investigations."""
-    tracked = _tracked_makes_and_models()
+_FLAG_COLUMNS = frozenset({"recall_issued", "nhtsa_investigation_open"})
+
+
+def _apply_flag(
+    path: Path,
+    iterator,
+    column: str,
+    is_open,
+    *,
+    all_makes: bool = False,
+    recalculate: bool = True,
+    clear_stale: bool = False,
+) -> int:
+    """Generic flag applier for recalls + investigations.
+
+    With `all_makes`, the (make, model, component) keys that exist in the
+    clusters table are loaded first so only records that can match anything
+    issue an UPDATE (the recall file has ~300 MB of rows; most never match).
+    """
+    if column not in _FLAG_COLUMNS:  # column is interpolated into SQL
+        raise ValueError(f"unknown flag column {column!r}")
+    tracked = None if all_makes else _tracked_makes_and_models()
     updated_clusters: set[int] = set()
+    flagged_now: set[int] = set()
 
     with connection() as conn, conn.cursor() as cur:
+        known_keys: set[tuple[str, str, str]] | None = None
+        if all_makes:
+            cur.execute("SELECT DISTINCT make, model, component FROM clusters")
+            known_keys = {(r["make"], r["model"], r["component"]) for r in cur.fetchall()}
         for record in iterator(path):
             if not is_open(record):
                 continue
-            if record.make not in tracked:
+            if tracked is not None and record.make not in tracked:
                 continue
             component = normalize_component(record.component_raw)
             for model in record.models:
-                if not _is_tracked(tracked, record.make, model):
+                if tracked is not None and not _is_tracked(tracked, record.make, model):
+                    continue
+                if known_keys is not None and (record.make, model, component) not in known_keys:
                     continue
                 # Match per-year, all-year (NULL), AND multi-year aggregate clusters
-                # for this make/model/component.
+                # for this make/model/component. Only rows not already flagged
+                # are written, so `changed` is exactly what needs rescoring.
                 cur.execute(
                     f"""
-                    UPDATE clusters
-                       SET {column} = TRUE, updated_at = NOW()
-                     WHERE make = %s
-                       AND model = %s
-                       AND component = %s
-                       AND (
-                         %s::int IS NULL
-                         OR model_year = %s
-                         OR model_year IS NULL
-                       )
-                    RETURNING id
+                    WITH m AS (
+                      SELECT id, {column} AS was
+                        FROM clusters
+                       WHERE make = %s
+                         AND model = %s
+                         AND component = %s
+                         AND (
+                           %s::int IS NULL
+                           OR model_year = %s
+                           OR model_year IS NULL
+                         )
+                    ), u AS (
+                      UPDATE clusters c
+                         SET {column} = TRUE, updated_at = NOW()
+                        FROM m
+                       WHERE c.id = m.id AND NOT COALESCE(m.was, FALSE)
+                      RETURNING c.id
+                    )
+                    SELECT m.id, (m.id IN (SELECT id FROM u)) AS changed FROM m
                     """,
                     (record.make, model, component, record.model_year, record.model_year),
                 )
-                updated_clusters.update(r["id"] for r in cur.fetchall())
+                for r in cur.fetchall():
+                    flagged_now.add(r["id"])
+                    if r["changed"]:
+                        updated_clusters.add(r["id"])
+        if clear_stale and not all_makes:
+            # A tracked-only pass never looks at untracked clusters, so it
+            # can't tell whether their probe closed. Don't guess.
+            log.warning("clear_stale ignored for %s: needs all_makes=True", column)
+        elif clear_stale:
+            # Clusters still flagged that no open record matched this pass.
+            cur.execute(
+                f"UPDATE clusters SET {column} = FALSE, updated_at = NOW() "
+                f"WHERE {column} = TRUE AND NOT (id = ANY(%s::int[])) RETURNING id",
+                (sorted(flagged_now),),
+            )
+            cleared = {r["id"] for r in cur.fetchall()}
+            log.info("%s cleared on %s clusters (no open match)", column, len(cleared))
+            updated_clusters.update(cleared)
         conn.commit()
 
-    log.info("%s set on %s clusters", column, len(updated_clusters))
+    log.info("%s matches %s clusters (%s changed)", column, len(flagged_now),
+             len(updated_clusters))
 
-    with connection() as conn:
-        for cid in updated_clusters:
-            recalculate_cluster(conn, cid)
+    if recalculate:
+        with connection() as conn:
+            for cid in updated_clusters:
+                recalculate_cluster(conn, cid)
 
     return len(updated_clusters)
 

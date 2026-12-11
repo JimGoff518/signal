@@ -90,6 +90,9 @@ class FlatComplaint:
     deaths: int
     description: str | None
     state: str | None
+    # PROD_TYPE (field 46): V = vehicle, T = tire, E = equipment, C = child
+    # seat. None on short/old rows that stop before field 46.
+    product_type: str | None = None
 
 
 def iter_complaints(path: Path | str) -> Iterator[FlatComplaint]:
@@ -118,6 +121,7 @@ def iter_complaints(path: Path | str) -> Iterator[FlatComplaint]:
                 deaths=_int(f[10]),
                 description=(f[19] or None) if len(f) > 19 else None,
                 state=(f[13] or None),
+                product_type=(f[45].strip().upper() or None) if len(f) > 45 else None,
             )
 
 
@@ -166,6 +170,7 @@ class FlatInvestigation:
     component_raw: str | None
     open_date: date | None
     close_date: date | None  # None = still open
+    subject: str | None = None  # SUBJECT (field 10), e.g. "Burn Injuries From ..."
 
 
 def iter_investigations(path: Path | str) -> Iterator[FlatInvestigation]:
@@ -183,6 +188,7 @@ def iter_investigations(path: Path | str) -> Iterator[FlatInvestigation]:
                 component_raw=(f[4] or None),
                 open_date=_parse_date(f[6]),
                 close_date=_parse_date(f[7]),
+                subject=(f[9].strip() or None) if len(f) > 9 else None,
             )
 
 

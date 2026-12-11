@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
-from signalwarn.nhtsa import NHTSAClient, _parse_date, _record_to_complaint
+from signalwarn.nhtsa import NHTSAAPIError, NHTSAClient, _parse_date, _record_to_complaint
 
 
 def test_record_to_complaint_reads_nested_products():
@@ -94,33 +94,58 @@ def test_parse_date_formats(raw, expected):
     assert _parse_date(raw) == expected
 
 
-def test_complaints_for_vehicle_treats_400_empty_as_no_results():
-    client = NHTSAClient()
-    mock_resp = MagicMock()
-    mock_resp.status_code = 400
-    mock_resp.json.return_value = {
-        "count": 0,
-        "message": "Results returned successfully",
-        "results": [],
-    }
-    client._client.get = MagicMock(return_value=mock_resp)
+def _mock_resp(status: int, payload: dict | None = None, text: str = ""):
+    r = MagicMock()
+    r.status_code = status
+    r.json.return_value = payload or {}
+    r.text = text
+    return r
 
-    assert client.complaints_for_vehicle("CHEVROLET", "SILVERADO", 2018) == []
-    mock_resp.raise_for_status.assert_not_called()
+
+def test_complaints_for_vehicle_400_is_an_error_not_no_results(monkeypatch):
+    """2026-12-09: the API said 400 / count 0 for the 2026 Explorer while the
+    flat file had 81 complaints. A 400 must surface as an error."""
+    monkeypatch.setattr("signalwarn.nhtsa.time.sleep", lambda _s: None)
+    client = NHTSAClient()
+    resp = _mock_resp(400, {"count": 0, "message": "Results returned successfully",
+                            "results": []})
+    client._client.get = MagicMock(return_value=resp)
+
+    with pytest.raises(NHTSAAPIError, match="HTTP 400"):
+        client.complaints_for_vehicle("FORD", "EXPLORER", 2026)
+    # 4xx is not transient: no retry.
+    assert client._client.get.call_count == 1
     client.close()
 
 
-def test_complaints_for_vehicle_still_raises_on_real_errors():
+def test_complaints_for_vehicle_retries_5xx_then_raises(monkeypatch):
+    monkeypatch.setattr("signalwarn.nhtsa.time.sleep", lambda _s: None)
     client = NHTSAClient()
-    mock_resp = MagicMock()
-    mock_resp.status_code = 500
-    mock_resp.raise_for_status.side_effect = httpx.HTTPStatusError(
-        "server error",
-        request=MagicMock(),
-        response=mock_resp,
-    )
-    client._client.get = MagicMock(return_value=mock_resp)
+    client._client.get = MagicMock(return_value=_mock_resp(500, text="boom"))
 
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(NHTSAAPIError, match="HTTP 500"):
+        client.complaints_for_vehicle("FORD", "F-150", 2020)
+    assert client._client.get.call_count == 3
+    client.close()
+
+
+def test_complaints_for_vehicle_recovers_after_transient_503(monkeypatch):
+    monkeypatch.setattr("signalwarn.nhtsa.time.sleep", lambda _s: None)
+    client = NHTSAClient()
+    ok = _mock_resp(200, {"results": [{
+        "odiNumber": "1", "make": "FORD", "model": "F-150", "modelYear": 2026,
+        "dateComplaintFiled": "11/01/2026", "components": "ENGINE",
+    }]})
+    client._client.get = MagicMock(side_effect=[_mock_resp(503), ok])
+    out = client.complaints_for_vehicle("FORD", "F-150", 2026)
+    assert [c.odi_number for c in out] == ["1"]
+    client.close()
+
+
+def test_complaints_for_vehicle_transport_error_is_nhtsa_error(monkeypatch):
+    monkeypatch.setattr("signalwarn.nhtsa.time.sleep", lambda _s: None)
+    client = NHTSAClient()
+    client._client.get = MagicMock(side_effect=httpx.ConnectError("down"))
+    with pytest.raises(NHTSAAPIError, match="request failed"):
         client.complaints_for_vehicle("FORD", "F-150", 2020)
     client.close()

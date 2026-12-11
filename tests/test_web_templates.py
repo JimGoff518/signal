@@ -551,3 +551,16 @@ def test_dashboard_filter_option_still_says_all_years(chart_ctx):
     """Filter dropdown placeholder means 'no year filter' — leave its text alone."""
     html = _render("dashboard.html", **_dashboard_ctx(**chart_ctx))
     assert '<option value="">All years</option>' in html
+
+
+def test_injury_first_page_renders_and_nav_tab_present():
+    row = {**_cluster(), "harm": 55, "year_label": "2021–2026"}
+    html = _render("injury_first.html", title="x", user="jim", active_nav="injury", rows=[row],
+                   total=1, view="rollup", make="", probe=False, page=1, last_page=1,
+                   page_size=50, ticker=None)
+    assert ">Injury first</a>" in html and 'aria-current="page"' in html
+    assert ">55<" in html and "does not change any score" in html and "class action filed" in html
+    empty = _render("injury_first.html", title="x", user="jim", active_nav="injury", rows=[],
+                    total=0, view="per-year", make="FORD", probe=True, page=1, last_page=1,
+                    page_size=50, ticker=None)
+    assert "No clusters match." in empty

@@ -48,6 +48,20 @@ class CourtListenerError(RuntimeError):
     """
 
 
+class CourtListenerAuthError(CourtListenerError):
+    """HTTP 401/403 from the API: the token is missing, wrong, or revoked.
+
+    Since late Oct 2026 CourtListener's v4 search answers 401 "Authentication
+    credentials were not provided" to anonymous callers. This is not a
+    per-cluster problem: every later call would fail the same way, so the
+    filings check stops at the first one and says why.
+    """
+
+
+RSS_FEED_URL = "https://www.courtlistener.com/feed/search/"
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
 # Map NHTSA's normalized component buckets to richer keyword sets that show up
 # in actual class-action filings. "ENGINE" alone is too generic; pairing it
 # with "engine defect", "oil consumption", etc. matches more real filings.
@@ -208,6 +222,18 @@ class CourtListenerClient:
                     time.sleep(60)
                     continue
                 raise CourtListenerError(f"rate-limited twice for q={q!r}")
+            if resp.status_code in (401, 403):
+                hint = (
+                    "COURTLISTENER_API_TOKEN is not set" if not self.api_token
+                    else "the configured COURTLISTENER_API_TOKEN was rejected"
+                )
+                msg = (
+                    f"CourtListener returned HTTP {resp.status_code} ({hint}). "
+                    "Set a free API token: "
+                    "https://www.courtlistener.com/help/api/rest/#authentication"
+                )
+                log.error(msg)
+                raise CourtListenerAuthError(msg)
             if not resp.ok:
                 raise CourtListenerError(
                     f"HTTP {resp.status_code} for q={q!r}: {resp.text[:200]}"
@@ -215,6 +241,51 @@ class CourtListenerClient:
             results = (resp.json() or {}).get("results", [])
             return [_parse_result(r) for r in results[:limit]]
         raise CourtListenerError(f"unreachable for q={q!r}")  # pragma: no cover
+
+    def rss_search(self, q: str, *, limit: int = 20) -> list[Filing]:
+        """READ-ONLY lookup through the public RSS search feed. No token needed.
+
+        Newest RECAP documents matching `q`. Does not use the API quota and is
+        never wired to the database: callers must not turn a hit (or a miss)
+        into class_action_filed.
+        """
+        self._throttle()
+        try:
+            resp = self._session.get(
+                RSS_FEED_URL, params={"q": q, "type": "r"}, timeout=self.timeout
+            )
+        except requests.RequestException as e:
+            raise CourtListenerError(f"RSS request failed for q={q!r}: {e}") from e
+        if not resp.ok:
+            raise CourtListenerError(f"RSS HTTP {resp.status_code} for q={q!r}")
+        return parse_rss_feed(resp.text, limit=limit)
+
+
+def parse_rss_feed(xml_text: str, limit: int = 20) -> list[Filing]:
+    """Parse CourtListener's Atom search feed into Filings. Read-only, no DB.
+
+    The feed carries a title (case name), court (author), publish date and
+    link; it has no docket number, suit nature or terminated date, so those
+    stay empty. Use it to eyeball new filings, never to set class_action_filed.
+    """
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as e:
+        raise CourtListenerError(f"RSS feed was not valid XML: {e}") from e
+    out: list[Filing] = []
+    for entry in root.findall(f"{_ATOM}entry")[:limit]:
+        link = entry.find(f"{_ATOM}link")
+        author = entry.find(f"{_ATOM}author/{_ATOM}name")
+        out.append(Filing(
+            case_name=_clean_caption(entry.findtext(f"{_ATOM}title") or "(unknown)"),
+            court=(author.text or "").strip() if author is not None else "",
+            date_filed=_parse_iso_date(entry.findtext(f"{_ATOM}published")),
+            docket_number="",
+            absolute_url=(link.get("href") if link is not None else "") or "",
+        ))
+    return out
 
 
 def _parse_iso_date(raw: object) -> date | None:

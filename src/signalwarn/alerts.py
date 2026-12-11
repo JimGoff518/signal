@@ -96,8 +96,18 @@ def send_daily_digest() -> None:
     _send(f"SIGNAL Daily Brief — {today}", "".join(body_parts))
 
 
+def _death_label(cluster: dict) -> str:
+    return f"{cluster['model_year'] or 'multi-year'} {cluster['make']} {cluster['model']}"
+
+
 def send_death_alerts() -> None:
-    """Send a one-shot alert for any cluster that just got its first death."""
+    """Send a one-shot alert for any cluster that just got its first death.
+
+    At most settings.death_alert_max_per_run single alerts go out per run,
+    highest death count first. Any beyond that are listed in one roll-up
+    email, so the first all-makes flat-file run can't fire 100+ emails.
+    Every cluster covered (single or roll-up) is recorded in alerts_sent.
+    """
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             f"""
@@ -108,12 +118,17 @@ def send_death_alerts() -> None:
                  SELECT 1 FROM alerts_sent a
                   WHERE a.cluster_id = c.id AND a.alert_type = 'DEATH'
                )
+             ORDER BY c.death_count DESC, c.injury_count DESC, c.id
             """
         )
-        new_deaths = cur.fetchall()
+        new_deaths = list(cur.fetchall())
 
-        for cluster in new_deaths:
-            label = f"{cluster['model_year'] or 'multi-year'} {cluster['make']} {cluster['model']}"
+        cap = settings.death_alert_max_per_run if settings.death_alert_cap_enabled else None
+        singles = new_deaths if cap is None else new_deaths[:cap]
+        rolled_up = [] if cap is None else new_deaths[cap:]
+
+        for cluster in singles:
+            label = _death_label(cluster)
             body = (
                 f"<h2>⚠️ SIGNAL DEATH ALERT — {label}</h2>"
                 f"<p>A fatality has been reported in an emerging complaint cluster.</p>"
@@ -130,3 +145,27 @@ def send_death_alerts() -> None:
                 "INSERT INTO alerts_sent (cluster_id, alert_type) VALUES (%s, 'DEATH')",
                 (cluster["id"],),
             )
+
+        if rolled_up:
+            log.warning(
+                "DEATH-ALERT CAP active: %s single alerts sent, %s clusters rolled into one "
+                "email. Disable with DEATH_ALERT_CAP_ENABLED=false.", len(singles), len(rolled_up),
+            )
+            items = "".join(
+                f"<li>{_death_label(c)} | {c['component']} | "
+                f"{c['death_count']} death complaint(s) | {c['complaint_count']} complaints</li>"
+                for c in rolled_up
+            )
+            _send(
+                f"⚠️ SIGNAL DEATH ALERTS — {len(rolled_up)} more cluster(s)",
+                f"<h2>⚠️ {len(rolled_up)} more clusters with a first reported death</h2>"
+                f"<p><b>Death-alert cap is ON</b>: limit of {cap} single alerts per run, so "
+                f"these were bundled. To get one email per cluster, set "
+                f"DEATH_ALERT_CAP_ENABLED=false on Railway. See the Injury first tab for "
+                f"the full ranked list.</p><ul>{items}</ul>",
+            )
+            for c in rolled_up:
+                cur.execute(
+                    "INSERT INTO alerts_sent (cluster_id, alert_type) VALUES (%s, 'DEATH')",
+                    (c["id"],),
+                )

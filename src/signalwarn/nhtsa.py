@@ -9,10 +9,24 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Iterable
 
+import time
+
 import httpx
 
 BASE_URL = "https://api.nhtsa.gov"
 TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
+API_MAX_ATTEMPTS = 3
+API_RETRY_SLEEP_SECONDS = 2.0
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+
+
+class NHTSAAPIError(RuntimeError):
+    """The complaints API did not give a usable answer (non-2xx or transport).
+
+    Distinct from an empty result on purpose: an error is logged and counted
+    in the ingestion run's errors, never treated as "this vehicle has no
+    complaints".
+    """
 
 
 @dataclass(frozen=True)
@@ -122,16 +136,41 @@ class NHTSAClient:
     def complaints_for_vehicle(
         self, make: str, model: str, model_year: int
     ) -> list[Complaint]:
-        """Return all complaints on file for a given make/model/year."""
-        resp = self._client.get(
-            "/complaints/complaintsByVehicle",
-            params={"make": make, "model": model, "modelYear": model_year},
-        )
-        # Some high-volume combos return HTTP 400 with an empty results body;
-        # treat that as "no results" rather than an error.
-        if resp.status_code == 400 and not (resp.json() or {}).get("results"):
-            return []
-        resp.raise_for_status()
+        """Return all complaints on file for a given make/model/year.
+
+        Raises NHTSAAPIError on any non-2xx answer, including HTTP 400.
+
+        Before 2026-12-11 an HTTP 400 with an empty body was treated as "no
+        results". That hid real data: on 2026-12-09 the API answered 400 /
+        count 0 for the 2026 Ford Explorer while NHTSA's own flat file had 81
+        complaints for it. A failed lookup must never look like a clean one,
+        so the caller records it as an error instead.
+        """
+        resp = None
+        for attempt in range(1, API_MAX_ATTEMPTS + 1):
+            try:
+                resp = self._client.get(
+                    "/complaints/complaintsByVehicle",
+                    params={"make": make, "model": model, "modelYear": model_year},
+                )
+            except httpx.HTTPError as e:
+                if attempt < API_MAX_ATTEMPTS:
+                    time.sleep(API_RETRY_SLEEP_SECONDS * attempt)
+                    continue
+                raise NHTSAAPIError(
+                    f"{make} {model} {model_year}: request failed: {e}"
+                ) from e
+            # Retry only throttles and server errors; a 4xx is not transient.
+            if resp.status_code in RETRY_STATUSES and attempt < API_MAX_ATTEMPTS:
+                time.sleep(API_RETRY_SLEEP_SECONDS * attempt)
+                continue
+            break
+        assert resp is not None
+        if not (200 <= resp.status_code < 300):
+            raise NHTSAAPIError(
+                f"{make} {model} {model_year}: HTTP {resp.status_code} from NHTSA "
+                f"complaints API (not treated as 'no results'): {resp.text[:200]!r}"
+            )
         payload = resp.json() or {}
         results = payload.get("results") or []
         out: list[Complaint] = []

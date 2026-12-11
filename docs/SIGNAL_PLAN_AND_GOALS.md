@@ -34,7 +34,7 @@ SIGNAL is predictive. It reads public complaint data early, surfaces emerging de
 ### 6-Month Goal
 - [ ] First Texas plaintiff signed from a SIGNAL-identified case
 - [ ] First referral or co-counsel arrangement with a national mass tort firm
-- [ ] Reddit and CarComplaints.com added as Phase 2 data sources
+- [x] Reddit dropped as a data source (2026-12-11); CarComplaints.com stays manual
 - [ ] Get Goff content calendar fed directly from SIGNAL clusters
 
 ### 12-Month Goal
@@ -79,7 +79,7 @@ SIGNAL is predictive. It reads public complaint data early, surfaces emerging de
 ### Phase 2 — Expand Sources (Day 90 → Day 180)
 **Goal:** Add community corroboration layer
 
-- Reddit API integration (r/MechanicAdvice, brand-specific subs)
+- ~~Reddit API integration~~ dropped 2026-12-11 (API closing, Reddit v. SerpApi ruling)
 - CarComplaints.com data
 - Texas geographic filter on NHTSA complaints
 - First targeted ad campaign from flagged cluster
@@ -197,8 +197,7 @@ Branding hook: "Dallas Docket — Goff Law's complaint scanner" (the firm's home
 | Source | Phase | Cost | Data Type |
 |---|---|---|---|
 | NHTSA API | 1 | Free | Structured vehicle complaints |
-| Reddit API | 2 | Free | Unstructured community posts |
-| CarComplaints.com | 2 | Free scrape | Aggregated owner complaints |
+| CarComplaints.com | manual | n/a | Corroboration by hand only; no crawler |
 | CPSC SaferProducts.gov | 3 | Free | Structured consumer product complaints |
 | Twitter/X | Deprioritized | $100+/mo | Not worth it yet |
 | Facebook | Not viable | — | No public API |

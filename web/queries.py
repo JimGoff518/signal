@@ -10,6 +10,7 @@ from typing import Any
 
 from signalwarn.clustering import EXCLUDE_FILED_SQL
 from signalwarn.db import connection
+from signalwarn.injury_first import HARM_SQL, INJURY_ORDER_SQL, injury_where
 
 # SQL fragment: min/max model year from per-year sibling clusters sharing
 # make+model+component. Used only when the row is an ALL_YEARS rollup
@@ -590,6 +591,42 @@ def list_memos(
              WHERE {where_sql}
              ORDER BY GREATEST(c.memo_generated_at, c.research_generated_at) DESC NULLS LAST,
                       c.score DESC, c.id
+             LIMIT %(limit)s OFFSET %(offset)s
+            """,
+            {**params, "limit": limit, "offset": offset},
+        )
+        return [_with_year_label(r) for r in cur.fetchall()], total
+
+
+def list_injury_first(
+    *,
+    view: str = "rollup",
+    make: str | None = None,
+    probe_only: bool = False,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Clusters ranked by harm (deaths, injuries, crashes, fires), READ-ONLY.
+
+    Separate from the scored dashboard: ignores `score`, keeps NOISE and
+    filed clusters (a filed economic class action does not block a PI angle).
+    """
+    where_sql, params = injury_where(view=view, make=make, probe_only=probe_only)
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT COUNT(*) AS n FROM clusters c WHERE {where_sql}", params)
+        total = int(cur.fetchone()["n"])
+        cur.execute(
+            f"""
+            SELECT c.id, c.make, c.model, c.model_year, c.component, c.is_multi_year,
+                   c.complaint_count, c.injury_count, c.death_count, c.crash_count,
+                   c.fire_count, c.velocity_30d, c.score, c.classification,
+                   c.last_complaint_date, c.recall_issued, c.nhtsa_investigation_open,
+                   c.class_action_filed, c.class_action_status, c.tx_complaint_count,
+                   {HARM_SQL} AS harm,
+                   {YEAR_SPAN_SELECT}
+              FROM clusters c
+             WHERE {where_sql}
+             ORDER BY {INJURY_ORDER_SQL}
              LIMIT %(limit)s OFFSET %(offset)s
             """,
             {**params, "limit": limit, "offset": offset},

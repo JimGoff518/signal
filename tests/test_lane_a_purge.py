@@ -198,6 +198,9 @@ def test_ingest_skips_pre_2026_before_insert(monkeypatch):
         def fetchone(self):
             return getattr(self, "_row", {"id": 1})
 
+        def fetchall(self):
+            return []
+
     class _Conn:
         def cursor(self):
             return _Cur()
@@ -211,7 +214,7 @@ def test_ingest_skips_pre_2026_before_insert(monkeypatch):
     def fake_connection():
         yield _Conn()
 
-    monkeypatch.setattr(ingestion_mod, "NHTSAClient", FakeClient)
+    monkeypatch.setattr(ingestion_mod, "NHTSAClient", FakeClient)  # API path
     monkeypatch.setattr(ingestion_mod, "connection", fake_connection)
     monkeypatch.setattr(ingestion_mod, "_insert_complaint", fake_insert)
     monkeypatch.setattr(ingestion_mod, "tracked_vehicle_combos", lambda: [("FORD", "F-150", 2020)])
@@ -222,7 +225,7 @@ def test_ingest_skips_pre_2026_before_insert(monkeypatch):
     )
     monkeypatch.setattr(ingestion_mod, "recalculate_cluster", lambda *a, **k: None)
 
-    result = ingestion_mod.run_daily_ingestion(lookback_days=30)
+    result = ingestion_mod.run_daily_ingestion(lookback_days=30, source="api")
     assert insert_calls == ["POST2026"]
     assert result.ingested == 1
     assert result.skipped >= 1  # pre-2026 skipped (plus any duplicates)

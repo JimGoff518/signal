@@ -19,7 +19,7 @@ SIGNAL is a real-time complaint intelligence platform that:
 - **Secondary:** mass tort — severity escalators (death, injury, crash, fire) remain in scope but at reduced weight, since severe individual harm pushes cases away from class certification (per *Amchem*) and into MDL coordination.
 
 The MVP covers Phase 1 only: NHTSA data pipeline + scoring + dashboard.
-Reddit and CarComplaints.com are Phase 2 (not in this spec).
+CarComplaints.com is manual-only. Reddit was dropped on 2026-12-11 (see docs/DATA_SOURCES_2026-12-11.md).
 
 ---
 
@@ -685,7 +685,6 @@ Use any transactional email provider (Resend, SendGrid, Postmark — Alex's pref
 
 The following are explicitly NOT in scope for MVP:
 
-- Reddit monitoring
 - CarComplaints.com scraping
 - CPSC consumer product data
 - Multi-user accounts / team access
