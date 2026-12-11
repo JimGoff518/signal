@@ -81,6 +81,7 @@ COMPONENT_KEYWORDS: dict[str, str] = {
     "TIRES": "tire OR tread separation",
     "STRUCTURE": "frame OR roof OR structural OR sunroof OR windshield",
     "EXTERIOR": "paint OR rust OR corrosion",
+    "EXHAUST": "exhaust OR carbon monoxide OR fumes OR muffler",
     # Older shorthand kept so nothing that passes these breaks.
     "TRANSMISSION": "transmission OR shudder OR shift",
     "AIRBAG": "airbag OR Takata",

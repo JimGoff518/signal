@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -51,10 +52,28 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+def _resolve_session_secret() -> str:
+    """Signing key for session cookies.
+
+    Uses `SESSION_SECRET` when set. Otherwise generates an ephemeral random
+    key at startup, which means every restart logs everyone out — fine for
+    local dev, not for production. The key is never derived from the login
+    password: rotating a password must not silently invalidate or weaken
+    live sessions.
+    """
+    if settings.session_secret:
+        return settings.session_secret
+    log.warning(
+        "SESSION_SECRET is not set; generated an ephemeral session key. "
+        "Sessions will reset on restart."
+    )
+    return secrets.token_urlsafe(32)
+
+
 app = FastAPI(title="SIGNAL", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=settings.signal_password + "::" + settings.signal_username,
+    secret_key=_resolve_session_secret(),
     same_site="lax",
     https_only=settings.environment == "production",
     max_age=60 * 60 * 24 * 365,  # 1 year — auth is for competitive protection, not turnover
@@ -331,7 +350,9 @@ def dashboard(
         limit=PAGE_SIZE,
         offset=offset,
     )
-    counts = queries.classification_counts(activity_window_days=window_days)
+    counts = queries.classification_counts(
+        **{k: v for k, v in active_filters.items() if k != "classification"}
+    )
     last_page = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     stat_sparks = queries.classification_sparklines(months=12)
     chart_ctx = _chart_context(stat_sparks, active_filters)

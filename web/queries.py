@@ -321,18 +321,43 @@ def signal_counts_in_view(**filters: Any) -> dict[str, int]:
         return {k: int(v or 0) for k, v in row.items()}
 
 
-def classification_counts(activity_window_days: int | None = 180) -> dict[str, int]:
-    """Counts per classification for the stats strip. Excludes clusters with a
-    filed class action, mirroring the dashboard filter."""
-    where = ["c.classification != 'NOISE'", EXCLUDE_FILED_SQL]
-    params: dict[str, Any] = {}
-    if activity_window_days is not None:
-        where.append("c.last_complaint_date >= %(floor)s")
-        params["floor"] = date.today() - timedelta(days=activity_window_days)
+def classification_counts(
+    activity_window_days: int | None = 180,
+    make: str | None = None,
+    model_year: int | None = None,
+    component: str | None = None,
+    classification: str | None = None,
+    recall: str | None = None,
+    filed: str | None = None,
+    tx_min: int | None = None,
+    ewr: str | None = None,
+    search: str | None = None,
+) -> dict[str, int]:
+    """Counts per classification for the stats strip, over the same slice as
+    the dashboard table.
+
+    Accepts every `list_clusters` filter except sort/direction/limit/offset
+    and goes through `_build_filters`, so the strip can never disagree with
+    the table. `classification` is accepted for symmetry but ignored — the
+    strip always shows every tier. The default `NOISE` and filed-case
+    exclusions are kept via `_build_filters`' own defaults.
+    """
+    where_sql, params = _build_filters(
+        activity_window_days=activity_window_days,
+        make=make,
+        model_year=model_year,
+        component=component,
+        classification=None,  # ignored: the strip counts every tier
+        recall=recall,
+        filed=filed,
+        tx_min=tx_min,
+        ewr=ewr,
+        search=search,
+    )
     sql = f"""
       SELECT c.classification, COUNT(*) AS n
         FROM clusters c
-       WHERE {' AND '.join(where)}
+       WHERE {where_sql}
        GROUP BY classification
     """
     with connection() as conn, conn.cursor() as cur:

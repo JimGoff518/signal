@@ -115,6 +115,12 @@ class Settings(BaseSettings):
 
     signal_username: str = Field("jim")
     signal_password: str = Field("change-me")
+    session_secret: str = Field(
+        "",
+        description="Key used to sign session cookies. Set a long random value in "
+                    "production; when empty, a random key is generated at startup and "
+                    "sessions reset on restart. Never derived from the login password.",
+    )
     signal_users: str = Field(
         "",
         description='JSON dict of {"username": "password"} pairs. Takes precedence over '
