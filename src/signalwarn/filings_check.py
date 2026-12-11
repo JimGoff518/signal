@@ -59,7 +59,11 @@ def run_check_filings(
 ) -> dict:
     """Walk the filtered cluster set, query CourtListener, persist results.
 
-    Returns: {checked, matched, skipped, errors, elapsed_seconds}.
+    Returns: {checked, matched, skipped, skipped_unsearchable, errors,
+              elapsed_seconds}. `skipped` is every cluster we did not query;
+    `skipped_unsearchable` is the subset of those that could not be searched
+    at all (nothing to build a query from) — a gap, not a clean bill of
+    health, so the caller must be able to report it separately.
     """
     where_clauses = ["score >= %(min_score)s", "classification != 'NOISE'"]
     params: dict = {"min_score": min_score}
@@ -89,7 +93,8 @@ def run_check_filings(
         cur.execute(sql, params)
         clusters = list(cur.fetchall())
 
-    summary = {"checked": 0, "matched": 0, "skipped": 0, "errors": 0,
+    summary = {"checked": 0, "matched": 0, "skipped": 0,
+               "skipped_unsearchable": 0, "errors": 0,
                "elapsed_seconds": 0.0, "aborted": None}
 
     if not clusters:
@@ -101,6 +106,7 @@ def run_check_filings(
 
     matched = 0
     skipped = 0
+    skipped_unsearchable = 0
     errors = 0
     aborted: str | None = None
     start = time.time()
@@ -121,6 +127,7 @@ def run_check_filings(
                 # Record the gap, not a clean bill of health: "we looked and
                 # found nothing" would be a claim we never earned.
                 skipped += 1
+                skipped_unsearchable += 1
                 _mark_unsearchable(c["id"], dry_run=dry_run)
                 continue
             # ALL_YEARS aggregate: model_year is NULL. Year-limited rules
@@ -173,7 +180,8 @@ def run_check_filings(
 
     elapsed = time.time() - start
     summary.update(
-        checked=len(clusters), matched=matched, skipped=skipped, errors=errors,
+        checked=len(clusters), matched=matched, skipped=skipped,
+        skipped_unsearchable=skipped_unsearchable, errors=errors,
         elapsed_seconds=elapsed, aborted=aborted,
     )
     if aborted:
@@ -196,6 +204,12 @@ def run_check_filings(
             for cid in ids:
                 recalculate_cluster(conn, cid)
         log.info("Rescored %s clusters.", len(ids))
+
+    log.info(
+        "Filings check finished — %s checked, %s matched, %s skipped "
+        "(%s unsearchable), %s errors in %.1fs.",
+        len(clusters), matched, skipped, skipped_unsearchable, errors, elapsed,
+    )
 
     return summary
 

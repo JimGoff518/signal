@@ -26,6 +26,7 @@ from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
 from signalwarn.config import settings
+from signalwarn.filings_check import filing_status_label
 from signalwarn.migrations import apply_pending
 from signalwarn.viability import regenerate_memo_if_needed
 from web import charts, queries
@@ -199,6 +200,9 @@ templates.env.globals["mt_preferred_url"] = mtq.preferred_source_url
 templates.env.globals["mt_stage_label"] = mtq.stage_strip_label
 templates.env.globals["ACTIVITY_WINDOWS"] = queries.ACTIVITY_WINDOWS
 templates.env.globals["SOL_YEARS"] = settings.sol_years
+# Pure function (row in, label out) — templates call it instead of re-deriving
+# the check state from the raw class_action_* columns.
+templates.env.globals["filing_status_label"] = filing_status_label
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+")
 
