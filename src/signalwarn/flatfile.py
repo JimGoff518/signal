@@ -128,6 +128,7 @@ def iter_complaints(path: Path | str) -> Iterator[FlatComplaint]:
 # ─── Recalls ────────────────────────────────────────────────────────────
 # RCL field layout (see RCL.txt): 1 RECORD_ID, 2 CAMPNO, 3 MAKETXT, 4 MODELTXT,
 #   5 YEARTXT (or 9999 = unknown/all), 6 MFGCAMPNO, 7 COMPNAME, ...
+#   16/17 carry the recall date (index 15, falling back to index 16).
 
 @dataclass(frozen=True)
 class FlatRecall:
@@ -137,6 +138,21 @@ class FlatRecall:
     models: list[str]
     model_year: int | None  # None if 9999 (all years)
     component_raw: str | None
+    report_date: date | None = None
+
+
+def _recall_report_date(fields: list[str]) -> date | None:
+    """Recall date from field 16 (index 15), falling back to field 17 (index 16).
+
+    Returns None when the line is too short or neither candidate parses.
+    """
+    if len(fields) > 15:
+        parsed = _parse_date(fields[15])
+        if parsed is not None:
+            return parsed
+        if len(fields) > 16:
+            return _parse_date(fields[16])
+    return None
 
 
 def iter_recalls(path: Path | str) -> Iterator[FlatRecall]:
@@ -153,6 +169,7 @@ def iter_recalls(path: Path | str) -> Iterator[FlatRecall]:
                 models=[m.strip().upper() for m in (f[3] or "").split(",") if m.strip()],
                 model_year=None if year in (0, 9999) else year,
                 component_raw=(f[6] or None),
+                report_date=_recall_report_date(f),
             )
 
 

@@ -49,7 +49,9 @@ CREATE TABLE IF NOT EXISTS clusters (
   score                 INTEGER      NOT NULL DEFAULT 0,
   classification        VARCHAR(20)  NOT NULL DEFAULT 'NOISE',
   nhtsa_investigation_open BOOLEAN   NOT NULL DEFAULT FALSE,
+  investigation_opened_date DATE,                         -- earliest ODATE for the open probe
   recall_issued         BOOLEAN      NOT NULL DEFAULT FALSE,
+  recall_first_date     DATE,                             -- earliest recall date for the cluster
   class_action_filed    BOOLEAN      NOT NULL DEFAULT FALSE,
   first_complaint_date  DATE,
   last_complaint_date   DATE,

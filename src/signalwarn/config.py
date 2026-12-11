@@ -81,6 +81,19 @@ class Settings(BaseSettings):
     # works; it never writes class_action_filed.
     courtlistener_api_token: str = Field("", description="CourtListener API token")
 
+    # Filed-case check on the daily cron. The check is non-fatal (an outage
+    # costs us the filings answer, not the run), so the only reason to turn it
+    # off is to stop spending the API's rate budget. See scripts/run_ingestion.py.
+    filings_check_in_cron: bool = Field(
+        True, description="Run the CourtListener filed-case check in the daily cron"
+    )
+    filings_min_score: int = Field(
+        50, description="Minimum cluster score the filed-case check considers"
+    )
+    filings_recheck_days: int = Field(
+        30, ge=1, description="Days before an already-checked cluster is queried again"
+    )
+
     # TypeSafe Jev — shadow judgments on each new viability memo, logged only
     # (no DB writes yet). Off by default; see signalwarn/jev_shadow.py.
     typesafe_api_key: str = Field("", description="TypeSafe API key for Jev shadow judgments")
@@ -102,6 +115,12 @@ class Settings(BaseSettings):
 
     signal_username: str = Field("jim")
     signal_password: str = Field("change-me")
+    session_secret: str = Field(
+        "",
+        description="Key used to sign session cookies. Set a long random value in "
+                    "production; when empty, a random key is generated at startup and "
+                    "sessions reset on restart. Never derived from the login password.",
+    )
     signal_users: str = Field(
         "",
         description='JSON dict of {"username": "password"} pairs. Takes precedence over '

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from markupsafe import Markup, escape
 from starlette.middleware.sessions import SessionMiddleware
 
 from signalwarn.config import settings
+from signalwarn.filings_check import filing_status_label
 from signalwarn.migrations import apply_pending
 from signalwarn.viability import regenerate_memo_if_needed
 from web import charts, queries
@@ -51,10 +53,28 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+def _resolve_session_secret() -> str:
+    """Signing key for session cookies.
+
+    Uses `SESSION_SECRET` when set. Otherwise generates an ephemeral random
+    key at startup, which means every restart logs everyone out — fine for
+    local dev, not for production. The key is never derived from the login
+    password: rotating a password must not silently invalidate or weaken
+    live sessions.
+    """
+    if settings.session_secret:
+        return settings.session_secret
+    log.warning(
+        "SESSION_SECRET is not set; generated an ephemeral session key. "
+        "Sessions will reset on restart."
+    )
+    return secrets.token_urlsafe(32)
+
+
 app = FastAPI(title="SIGNAL", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=settings.signal_password + "::" + settings.signal_username,
+    secret_key=_resolve_session_secret(),
     same_site="lax",
     https_only=settings.environment == "production",
     max_age=60 * 60 * 24 * 365,  # 1 year — auth is for competitive protection, not turnover
@@ -180,6 +200,9 @@ templates.env.globals["mt_preferred_url"] = mtq.preferred_source_url
 templates.env.globals["mt_stage_label"] = mtq.stage_strip_label
 templates.env.globals["ACTIVITY_WINDOWS"] = queries.ACTIVITY_WINDOWS
 templates.env.globals["SOL_YEARS"] = settings.sol_years
+# Pure function (row in, label out) — templates call it instead of re-deriving
+# the check state from the raw class_action_* columns.
+templates.env.globals["filing_status_label"] = filing_status_label
 
 _URL_RE = re.compile(r"https?://[^\s<>\"']+")
 
@@ -331,7 +354,9 @@ def dashboard(
         limit=PAGE_SIZE,
         offset=offset,
     )
-    counts = queries.classification_counts(activity_window_days=window_days)
+    counts = queries.classification_counts(
+        **{k: v for k, v in active_filters.items() if k != "classification"}
+    )
     last_page = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     stat_sparks = queries.classification_sparklines(months=12)
     chart_ctx = _chart_context(stat_sparks, active_filters)
@@ -775,6 +800,7 @@ def admin_check_filings(
     user: str = Depends(require_auth),
     min_score: int = Form(70),
     matched_only: bool = Form(False),
+    recheck_days: int | None = Form(None),
 ) -> Response:
     """Kick off a CourtListener filings check as a background thread."""
     if _admin_busy("check_filings"):
@@ -782,11 +808,17 @@ def admin_check_filings(
 
     from signalwarn.filings_check import run_check_filings
 
-    args = {"min_score": min_score, "matched_only": matched_only}
+    # Empty field = "use whatever FILINGS_RECHECK_DAYS says here", so the page
+    # can't silently narrow the re-check window against the cron's config.
+    if recheck_days is None:
+        recheck_days = settings.filings_recheck_days
+    args = {"min_score": min_score, "matched_only": matched_only,
+            "recheck_days": recheck_days}
     threading.Thread(
         target=_admin_run,
         args=("check_filings", args, run_check_filings),
-        kwargs={"min_score": min_score, "matched_only": matched_only},
+        kwargs={"min_score": min_score, "matched_only": matched_only,
+                "recheck_days": recheck_days},
         daemon=True,
         name="check_filings",
     ).start()

@@ -45,13 +45,14 @@ pip install -e .                            # makes `signalwarn` importable ever
 # 3. Copy the env template
 copy .env.example .env                      # Windows
 
-# 4. (One-shot) Bulk-load 10 years of NHTSA history so the dashboard
-#    launches with real clusters instead of an empty page.
+# 4. (One-shot) Bulk-load NHTSA history so the dashboard launches with real
+#    clusters instead of an empty page. Lane A keeps complaints filed on or
+#    after 2026-01-01.
 #    Auto-downloads FLAT_CMPL.zip if missing; uses local FLAT_RCL/FLAT_INV
 #    if you have them at the repo root.
 python scripts/historical_import.py
 
-# 5. Daily delta — pull the last 7 days of new complaints
+# 5. Daily delta — pull the last 180 days of new complaints
 python scripts/run_ingestion.py
 
 # 6. Launch the dashboard (FastAPI — current)
@@ -95,7 +96,7 @@ Signal/
 Runs as a Railway cron service (`signal` in the project) on schedule `0 7 */3 * *` UTC = **02:00 CT every 3 days**. Start command: `python scripts/run_ingestion.py`. The default lookback (`NHTSA_LOOKBACK_DAYS`) is 180 days: NHTSA publishes complaints weeks after they are filed, so a short window silently drops most of them. Inserts dedupe on ODI number, so re-checking six months every run is safe. The same refresh can be run on demand from the Admin page.
 
 Each run:
-1. Pulls complaints filed in the last 7 days for every tracked make/model/year.
+1. Pulls complaints filed in the last 180 days for every tracked make/model/year.
 2. Inserts new complaints (deduped by `odi_number`).
 3. Updates or creates clusters.
 4. Recalculates scores for affected clusters.

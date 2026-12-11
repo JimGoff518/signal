@@ -7,7 +7,7 @@ Every per-year cluster also rolls up into a cross-year aggregate:
     {MAKE}::{MODEL}::ALL_YEARS::{COMPONENT_NORMALIZED}
 
 The aggregate cluster has model_year = NULL and is_multi_year = TRUE; it
-gets the +10 multi-year scoring bonus when complaints span >1 model year.
+gets the +20 multi-year scoring bonus when complaints span >1 model year.
 """
 from __future__ import annotations
 

@@ -133,7 +133,8 @@ def memo_candidate_ids() -> list[int]:
     with connection() as conn, conn.cursor() as cur:
         cur.execute(
             f"SELECT id FROM clusters c WHERE c.score >= %s AND {EXCLUDE_FILED_SQL} "
-            "ORDER BY c.score DESC",
+            "ORDER BY c.score DESC, c.complaint_count DESC, c.tx_complaint_count DESC, "
+            "c.last_complaint_date DESC NULLS LAST, c.cluster_key ASC",
             (WATCH_THRESHOLD,),
         )
         return [r["id"] for r in cur.fetchall()]
