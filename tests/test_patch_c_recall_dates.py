@@ -186,7 +186,9 @@ def test_closed_investigation_clears_the_flag_with_clear_closed(monkeypatch):
 def test_pending_migration_adds_the_three_date_columns():
     from signalwarn.migrations import PENDING
 
-    desc, sql = PENDING[-1]
+    matches = [entry for entry in PENDING if "recall_first_date" in entry[1]]
+    assert len(matches) == 1
+    desc, sql = matches[0]
     assert "2026-12-10" in desc
     for col in (
         "recall_first_date DATE",
