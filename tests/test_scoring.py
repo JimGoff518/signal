@@ -21,26 +21,29 @@ def test_volume_caps_at_fifty():
     assert compute_score(ClusterFacts(complaint_count=500)) == 50
 
 
-# ─── Velocity multipliers ───────────────────────────────────────────────
+# ─── Velocity bonus (additive, capped) ──────────────────────────────────
 
-def test_velocity_doubled_applies_2x_to_base():
+def test_velocity_bonus_half_recent():
     facts = ClusterFacts(complaint_count=20, velocity_30d=10)  # 50% in last 30d
-    assert compute_score(facts) == 40  # 20 base × 2
+    # base = 20 + min(30, 10) * min(1.0, 10/20) = 20 + 10 * 0.5 = 25
+    assert compute_score(facts) == 25
 
 
-def test_velocity_tripled_applies_3x_to_base():
+def test_velocity_bonus_seventy_percent_recent():
     facts = ClusterFacts(complaint_count=20, velocity_30d=14)  # 70%
-    assert compute_score(facts) == 60  # 20 base × 3
+    # base = 20 + min(30, 14) * min(1.0, 14/20) = 20 + 14 * 0.7 = 29.8 → 30
+    assert compute_score(facts) == 30
 
 
-def test_velocity_zero_applies_no_multiplier():
+def test_velocity_zero_applies_no_bonus():
     facts = ClusterFacts(complaint_count=20, velocity_30d=0)
     assert compute_score(facts) == 20
 
 
-def test_velocity_below_doubled_threshold_applies_no_multiplier():
+def test_velocity_bonus_scales_with_recent_share():
     facts = ClusterFacts(complaint_count=20, velocity_30d=6)  # 30%
-    assert compute_score(facts) == 20
+    # base = 20 + min(30, 6) * min(1.0, 6/20) = 20 + 6 * 0.3 = 21.8 → 22
+    assert compute_score(facts) == 22
 
 
 # ─── Severity escalators ────────────────────────────────────────────────

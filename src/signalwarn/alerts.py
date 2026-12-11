@@ -50,6 +50,16 @@ def _format_cluster_line(c: dict) -> str:
     )
 
 
+def _digest_rank_key(r: dict) -> tuple:
+    """Mirror the digest SQL ORDER BY (DESC, NULLS LAST) for the cap."""
+    return (
+        r.get("score") or 0,
+        r.get("complaint_count") or 0,
+        r.get("tx_complaint_count") or 0,
+        str(r.get("last_complaint_date") or ""),
+    )
+
+
 def send_daily_digest() -> None:
     """Send Jim the morning digest of CRITICAL + HOT clusters."""
     with connection() as conn, conn.cursor() as cur:
@@ -58,7 +68,7 @@ def send_daily_digest() -> None:
             SELECT c.* FROM clusters c
              WHERE c.classification IN ('CRITICAL', 'HOT')
                AND {EXCLUDE_FILED_SQL}
-             ORDER BY c.score DESC
+             ORDER BY c.score DESC, c.complaint_count DESC, c.tx_complaint_count DESC, c.last_complaint_date DESC NULLS LAST, c.cluster_key ASC
             """
         )
         rows = cur.fetchall()
@@ -72,7 +82,10 @@ def send_daily_digest() -> None:
     cap = settings.digest_max_items
     omitted = 0
     if cap is not None and len(rows) > cap:
-        rows = sorted(rows, key=lambda r: r["score"] or 0, reverse=True)
+        # Same ordering as the SQL: score/volume/TX/recency DESC (NULLS LAST),
+        # then cluster_key ASC. Stable sorts give the mixed directions.
+        rows = sorted(rows, key=lambda r: r.get("cluster_key") or "")
+        rows = sorted(rows, key=_digest_rank_key, reverse=True)
         omitted = len(rows) - cap
         rows = rows[:cap]
 

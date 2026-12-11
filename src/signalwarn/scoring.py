@@ -3,9 +3,9 @@
 Formula matches docs/SIGNAL_TECHNICAL_SPEC.md §7.2 (rebalanced 2026-05-09 to
 prioritize Rule 23 class-certification signals over mass-tort severity). Two
 intentional deltas from the original spec:
-1. Velocity branches are checked tripled-first so the larger multiplier wins
-   when both apply (the spec v1.0 had them reversed, which would always shadow
-   the 0.66 case under the 0.5 case).
+1. Velocity is an additive bonus, not a multiplier: min(30, v30) scaled by the
+   recent share (v30 / count), so a recent burst can never invert the ordering
+   established by total complaint volume.
 2. The 2026-05-09 rebalance lifts numerosity/commonality/manufacturer-knowledge
    weights and reduces severity weights — see commit history for the rationale.
 
@@ -45,16 +45,15 @@ class ClusterFacts:
 def compute_score(facts: ClusterFacts) -> int:
     """Return a 0-100 score for the given cluster facts."""
     # ── NUMEROSITY — Rule 23(a)(1). Volume is THE class-action signal. ──
-    score = min(facts.complaint_count, 50)
-
-    # ── VELOCITY — check tripled first so it isn't shadowed by doubled. ──
     count = facts.complaint_count
+
+    # ── VELOCITY — additive bonus; recency can lift, never invert, volume. ──
     v30 = facts.velocity_30d
-    if v30 > 0 and count > 0:
-        if v30 >= count * 0.66:
-            score *= 3
-        elif v30 >= count * 0.5:
-            score *= 2
+    velocity_bonus = 0.0
+    if count > 0 and v30 > 0:
+        velocity_bonus = min(30, v30) * min(1.0, v30 / count)
+    base = min(count, 50) + velocity_bonus
+    score = base
 
     # ── COMMONALITY — Rule 23(a)(2). Multi-year systemic defect. ──
     if facts.is_multi_year:
@@ -80,7 +79,7 @@ def compute_score(facts: ClusterFacts) -> int:
     if facts.class_action_filed:
         score -= 30
 
-    return max(0, min(100, score))
+    return max(0, min(100, int(round(score))))
 
 
 def classify(score: int) -> str:
