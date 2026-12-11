@@ -391,8 +391,7 @@ PENDING: list[tuple[str, str]] = [
         """
         ALTER TABLE clusters
           ADD COLUMN IF NOT EXISTS recall_first_date DATE,
-          ADD COLUMN IF NOT EXISTS investigation_opened_date DATE,
-          ADD COLUMN IF NOT EXISTS investigation_closed_date DATE;
+          ADD COLUMN IF NOT EXISTS investigation_opened_date DATE;
         """,
     ),
 ]

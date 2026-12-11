@@ -122,6 +122,25 @@ def test_recall_update_uses_least_coalesce_for_first_date(monkeypatch):
     )
 
 
+def test_recall_update_parameter_types_follow_placeholder_order(monkeypatch):
+    recalls = [
+        FlatRecall(
+            "1", "23V123000", "FORD", ["F-150"], 2023, "POWER TRAIN",
+            date(2023, 5, 15),
+        )
+    ]
+    conn = _patched(monkeypatch, recalls, "iter_recalls")
+
+    historical.apply_recall_flags(Path("FLAT_RCL.txt"))
+
+    sql, params = conn.cur.calls[0]
+    assert sql.count("%s") == len(params) == 7
+    assert isinstance(params[0], date)
+    assert isinstance(params[1], date)
+    assert all(isinstance(params[i], str) for i in (2, 3, 4))
+    assert all(isinstance(params[i], int) for i in (5, 6))
+
+
 def test_recall_without_a_date_omits_the_date_clause(monkeypatch):
     recalls = [
         FlatRecall("1", "23V123000", "FORD", ["F-150"], 2023, "POWER TRAIN", None)
@@ -183,7 +202,7 @@ def test_closed_investigation_clears_the_flag_with_clear_closed(monkeypatch):
 
 # ─── C2: schema ─────────────────────────────────────────────────────────
 
-def test_pending_migration_adds_the_three_date_columns():
+def test_pending_migration_adds_the_two_date_columns():
     from signalwarn.migrations import PENDING
 
     matches = [entry for entry in PENDING if "recall_first_date" in entry[1]]
@@ -193,10 +212,9 @@ def test_pending_migration_adds_the_three_date_columns():
     for col in (
         "recall_first_date DATE",
         "investigation_opened_date DATE",
-        "investigation_closed_date DATE",
     ):
         assert col in sql
-    assert sql.count("ADD COLUMN IF NOT EXISTS") == 3
+    assert sql.count("ADD COLUMN IF NOT EXISTS") == 2
 
 
 def test_initial_schema_clusters_table_has_the_date_columns():
@@ -204,6 +222,5 @@ def test_initial_schema_clusters_table_has_the_date_columns():
     for col in (
         "recall_first_date     DATE",
         "investigation_opened_date DATE",
-        "investigation_closed_date DATE",
     ):
         assert col in text

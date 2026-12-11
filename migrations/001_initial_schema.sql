@@ -50,7 +50,6 @@ CREATE TABLE IF NOT EXISTS clusters (
   classification        VARCHAR(20)  NOT NULL DEFAULT 'NOISE',
   nhtsa_investigation_open BOOLEAN   NOT NULL DEFAULT FALSE,
   investigation_opened_date DATE,                         -- earliest ODATE for the open probe
-  investigation_closed_date DATE,                         -- CDATE once NHTSA closes it
   recall_issued         BOOLEAN      NOT NULL DEFAULT FALSE,
   recall_first_date     DATE,                             -- earliest recall date for the cluster
   class_action_filed    BOOLEAN      NOT NULL DEFAULT FALSE,
