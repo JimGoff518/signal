@@ -30,6 +30,25 @@ from signalwarn.historical import recalculate_cluster
 log = logging.getLogger(__name__)
 
 
+def filing_status_label(row: dict) -> str:
+    """One human label for a cluster's CourtListener check state.
+
+    Pure — reads only the row, never the DB, so templates and reports can call
+    it freely. Order matters: a filed match outranks a stale `unsearchable`
+    marker, and "checked, found nothing" is a different claim from "never
+    checked" and from "could not be searched at all".
+    """
+    if row.get("class_action_filed") and row.get("class_action_same_defect"):
+        return "filed - same defect"
+    if row.get("class_action_filed"):
+        return "filed - vehicle only"
+    if row.get("class_action_status") == "unsearchable":
+        return "cannot be searched"
+    if row.get("class_action_checked_at") is None:
+        return "unknown - never checked"
+    return "no filing found"
+
+
 def run_check_filings(
     *,
     min_score: int = 50,
@@ -98,8 +117,11 @@ def run_check_filings(
                 )
             q = build_query(c["make"], c["model"], c["component"])
             if q is None:
+                # Nothing searchable to send CourtListener (e.g. no component).
+                # Record the gap, not a clean bill of health: "we looked and
+                # found nothing" would be a claim we never earned.
                 skipped += 1
-                _mark_checked(c["id"], filing=None, same_defect=False, status=None, dry_run=dry_run)
+                _mark_unsearchable(c["id"], dry_run=dry_run)
                 continue
             # ALL_YEARS aggregate: model_year is NULL. Year-limited rules
             # accept it but only vehicle-only (see same_defect_override).
@@ -227,3 +249,27 @@ def _mark_checked(cluster_id: int, *, filing, same_defect: bool,
                  filing.date_filed, status or filing.status, filing.date_terminated,
                  now, cluster_id),
             )
+
+
+def _mark_unsearchable(cluster_id: int, *, dry_run: bool = False) -> None:
+    """Persist the "this component could not be searched" state.
+
+    Deliberately narrower than `_mark_checked(filing=None)`: it stamps
+    `class_action_status = 'unsearchable'` and leaves the match columns alone,
+    so `filing_status_label` can tell a gap apart from a real negative. The
+    timestamp is still set — the cluster *was* looked at, and the re-check
+    window has to move or we would retry it every run.
+    """
+    if dry_run:
+        return
+    with connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE clusters
+               SET class_action_status = 'unsearchable',
+                   class_action_filed = FALSE,
+                   class_action_checked_at = NOW()
+             WHERE id = %s
+            """,
+            (cluster_id,),
+        )

@@ -775,6 +775,7 @@ def admin_check_filings(
     user: str = Depends(require_auth),
     min_score: int = Form(70),
     matched_only: bool = Form(False),
+    recheck_days: int | None = Form(None),
 ) -> Response:
     """Kick off a CourtListener filings check as a background thread."""
     if _admin_busy("check_filings"):
@@ -782,11 +783,17 @@ def admin_check_filings(
 
     from signalwarn.filings_check import run_check_filings
 
-    args = {"min_score": min_score, "matched_only": matched_only}
+    # Empty field = "use whatever FILINGS_RECHECK_DAYS says here", so the page
+    # can't silently narrow the re-check window against the cron's config.
+    if recheck_days is None:
+        recheck_days = settings.filings_recheck_days
+    args = {"min_score": min_score, "matched_only": matched_only,
+            "recheck_days": recheck_days}
     threading.Thread(
         target=_admin_run,
         args=("check_filings", args, run_check_filings),
-        kwargs={"min_score": min_score, "matched_only": matched_only},
+        kwargs={"min_score": min_score, "matched_only": matched_only,
+                "recheck_days": recheck_days},
         daemon=True,
         name="check_filings",
     ).start()
