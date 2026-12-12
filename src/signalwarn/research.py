@@ -15,18 +15,43 @@ from signalwarn.db import connection
 
 RESEARCH_CLASSIFICATIONS = ("CRITICAL", "HOT")
 
-# The value is a run of capital letters and spaces ("INVESTIGATE NOW"); it
-# ends at the first character that isn't one, so brackets, dashes, periods
-# and line breaks all terminate it without being listed here.
-_ACTION_RE = re.compile(r"RECOMMENDED ACTION:\s*\[?\s*([A-Z][A-Z ]*[A-Z])(?![A-Za-z])")
+# Markdown emphasis characters that may wrap the label and/or the value.
+_MD = r"[*_`]*"
+# Label in any case, optionally wrapped in markdown ("**RECOMMENDED ACTION:**").
+# Group 1 is the rest of that line, where the value sits.
+_ACTION_LINE_RE = re.compile(
+    _MD + r"RECOMMENDED\s+ACTION" + _MD + r"\s*:\s*(.*)", re.IGNORECASE
+)
+# Option names Claude is asked to pick from, plus Jev's SKIP_FILED written with a space.
+_ACTION_OPTIONS = ("INVESTIGATE NOW", "MONITOR CLOSELY", "LOW PRIORITY", "SKIP FILED")
 
 
 def recommended_action(memo: str | None) -> str | None:
-    """Pull the RECOMMENDED ACTION value out of a viability memo, if present."""
+    """Pull the RECOMMENDED ACTION value out of a viability memo, if present.
+
+    Tolerates markdown bold/italics around the label and/or the value, any
+    case, and underscores or spaces between words. Returns the value
+    uppercase and space-separated ("INVESTIGATE NOW"). Returns None when the
+    line is a copied template (options separated by "/" or more than one
+    option named) or when the value isn't one of the known options.
+    """
     if not memo:
         return None
-    m = _ACTION_RE.search(memo)
-    return m.group(1).strip() if m else None
+    for m in _ACTION_LINE_RE.finditer(memo):
+        rest = m.group(1)
+        if not rest.strip("*_`[] \t\r"):
+            # Value written on the next line.
+            rest = memo[m.end():].lstrip("\r\n").split("\n", 1)[0]
+        value = rest.replace("_", " ")
+        value = re.sub(r"[*`]", "", value)
+        value = re.sub(r"\s+", " ", value).strip().upper()
+        if "/" in value:
+            return None  # copied template: "INVESTIGATE NOW / MONITOR CLOSELY / ..."
+        found = [opt for opt in _ACTION_OPTIONS if re.search(rf"\b{opt}\b", value)]
+        if len(found) != 1:
+            return None  # no known option, or several named
+        return found[0]
+    return None
 
 
 def candidates_query(limit: int = 15) -> tuple[str, dict[str, Any]]:

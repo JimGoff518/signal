@@ -32,6 +32,24 @@ NEXT_HUMAN_ACTION_OPTIONS: tuple[str, ...] = (
     "SKIP_FILED",
 )
 
+# Claude's memo writes the action as words ("INVESTIGATE NOW"); the shadow log
+# records it under Jev's option names so the two can be compared directly.
+_CLAUDE_ACTION_TO_JEV_OPTION: dict[str, str] = {
+    "INVESTIGATE NOW": "INVESTIGATE_NOW",
+    "MONITOR CLOSELY": "MONITOR_CLOSELY",
+    "LOW PRIORITY": "LOW_PRIORITY",
+    "SKIP FILED": "SKIP_FILED",
+}
+
+
+def claude_action_to_jev_option(action: str | None) -> str | None:
+    """Map a parsed Claude RECOMMENDED ACTION to a next_human_action option, or None."""
+    if not action:
+        return None
+    key = " ".join(action.replace("_", " ").upper().split())
+    return _CLAUDE_ACTION_TO_JEV_OPTION.get(key)
+
+
 NEXT_HUMAN_ACTION_LABELS: dict[str, str] = {
     "INVESTIGATE_NOW": "Investigate now",
     "MONITOR_CLOSELY": "Monitor closely",
